@@ -1,0 +1,58 @@
+name: Build VST3
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            cmake_args: -G "Visual Studio 17 2022" -A x64
+          - name: macOS
+            os: macos-latest
+            cmake_args: -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          - name: Linux
+            os: ubuntu-latest
+            cmake_args: ""
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libgl1-mesa-dev
+
+      - name: DSP tests (Linux only)
+        if: runner.os == 'Linux'
+        run: |
+          set -e
+          for t in limiter multiband agc enhancers loudness fm; do
+            g++ -O2 -std=c++20 test/test_$t.cpp -o /tmp/t_$t
+            /tmp/t_$t | tail -1
+          done
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
+
+      - name: Build VST3
+        run: cmake --build build --config Release --target BroadcastProcessor_VST3 --parallel 4
+
+      - name: Ad-hoc code sign (macOS)
+        if: runner.os == 'macOS'
+        run: codesign --force --deep --sign - "build/BroadcastProcessor_artefacts/Release/VST3/Broadcast Processor.vst3"
+
+      - name: Upload VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: BroadcastProcessor-VST3-${{ matrix.name }}
+          path: build/BroadcastProcessor_artefacts/Release/VST3/
